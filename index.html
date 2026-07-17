@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LogLens — smart log & JSON formatter</title>
+<style>
+:root {
+  --bg: #0b0e14;
+  --panel: #11151f;
+  --panel-2: #0e121b;
+  --border: #212838;
+  --border-soft: #1a2130;
+  --ink: #d6dde8;
+  --ink-dim: #7f8b9e;
+  --ink-faint: #5a6577;
+  --accent: #4dd0a7;
+  --accent-dim: #2f8f74;
+  --amber: #e2b355;
+  --purple: #b18cf0;
+  --red: #f0736a;
+  --blue: #6bb6ff;
+  --key: #8fd4ff;
+  --str: #7fe3b0;
+  --num: #e2b355;
+  --bool: #b18cf0;
+  --null: #f0736a;
+  --radius: 10px;
+  --mono: 'SF Mono', 'JetBrains Mono', 'Fira Code', ui-monospace, 'Cascadia Code', Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  background:
+    radial-gradient(900px 500px at 15% -10%, rgba(77, 208, 167, 0.06), transparent 60%),
+    var(--bg);
+  color: var(--ink);
+  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: rgba(77, 208, 167, 0.3); }
+
+/* ---- header ---- */
+header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 22px; border-bottom: 1px solid var(--border); gap: 16px; flex-wrap: wrap;
+}
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -0.01em; }
+.logo .lens {
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 2px solid var(--accent); position: relative; flex-shrink: 0;
+  box-shadow: 0 0 12px rgba(77, 208, 167, 0.4);
+}
+.logo .lens::after {
+  content: ''; position: absolute; width: 7px; height: 2px; background: var(--accent);
+  bottom: -3px; right: -4px; transform: rotate(45deg); border-radius: 2px;
+}
+.logo small { color: var(--ink-faint); font-weight: 400; font-size: 12px; }
+.samples { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip {
+  font: inherit; font-size: 11.5px; cursor: pointer; color: var(--ink-dim);
+  background: var(--panel); border: 1px solid var(--border); border-radius: 20px;
+  padding: 5px 11px; transition: all 0.13s;
+}
+.chip:hover { color: var(--ink); border-color: var(--accent-dim); background: var(--panel-2); }
+
+/* ---- workspace ---- */
+main {
+  flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
+  background: var(--border); min-height: 0;
+}
+.pane { display: flex; flex-direction: column; background: var(--bg); min-height: 0; min-width: 0; }
+.pane-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 9px 16px; border-bottom: 1px solid var(--border-soft); min-height: 44px; gap: 10px;
+}
+.pane-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--ink-faint); font-weight: 600; }
+.pane-actions { display: flex; align-items: center; gap: 8px; }
+
+textarea {
+  flex: 1; resize: none; border: none; outline: none; background: transparent;
+  color: var(--ink); font-family: var(--mono); font-size: 13px; line-height: 1.65;
+  padding: 16px; tab-size: 2;
+}
+textarea::placeholder { color: var(--ink-faint); }
+
+.output {
+  flex: 1; overflow: auto; padding: 16px; font-family: var(--mono);
+  font-size: 13px; line-height: 1.65; white-space: pre; tab-size: 2;
+}
+.output.wrap { white-space: pre-wrap; word-break: break-word; }
+.output .placeholder { color: var(--ink-faint); font-family: ui-sans-serif, sans-serif; white-space: normal; }
+
+/* ---- badges / detection ---- */
+.badge {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600;
+  padding: 3px 10px; border-radius: 20px; border: 1px solid transparent; white-space: nowrap;
+}
+.badge .dot { width: 6px; height: 6px; border-radius: 50%; }
+.badge.json   { background: rgba(127,227,176,0.1); color: var(--str); border-color: rgba(127,227,176,0.25); }
+.badge.escaped{ background: rgba(139,212,255,0.1); color: var(--key); border-color: rgba(139,212,255,0.25); }
+.badge.base64 { background: rgba(177,140,240,0.1); color: var(--purple); border-color: rgba(177,140,240,0.25); }
+.badge.keyvalue{ background: rgba(226,179,85,0.1); color: var(--amber); border-color: rgba(226,179,85,0.25); }
+.badge.text   { background: rgba(127,139,158,0.12); color: var(--ink-dim); border-color: var(--border); }
+.badge.error  { background: rgba(240,115,106,0.1); color: var(--red); border-color: rgba(240,115,106,0.25); }
+.badge .dot.json { background: var(--str); } .badge .dot.escaped { background: var(--key); }
+.badge .dot.base64 { background: var(--purple); } .badge .dot.keyvalue { background: var(--amber); }
+.badge .dot.text { background: var(--ink-dim); } .badge .dot.error { background: var(--red); }
+
+/* ---- buttons ---- */
+.btn {
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--ink-dim);
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  padding: 6px 12px; transition: all 0.13s; display: inline-flex; align-items: center; gap: 6px;
+}
+.btn:hover { color: var(--ink); border-color: var(--border); background: var(--panel-2); }
+.btn.copy.done { color: var(--accent); border-color: var(--accent-dim); }
+.btn .check { width: 13px; height: 13px; display: inline-block; }
+.btn .check path { stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 20; stroke-dashoffset: 20; }
+.btn.copy.done .check path { animation: draw 0.32s ease forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+
+/* ---- json syntax colors ---- */
+.tok-key { color: var(--key); }
+.tok-str { color: var(--str); }
+.tok-num { color: var(--num); }
+.tok-bool { color: var(--bool); }
+.tok-null { color: var(--null); }
+.tok-punct { color: var(--ink-dim); }
+
+/* ---- key-value table ---- */
+.kv-table { border-collapse: collapse; font-family: var(--mono); font-size: 13px; white-space: normal; }
+.kv-table td { padding: 6px 18px 6px 0; vertical-align: top; border-bottom: 1px solid var(--border-soft); }
+.kv-table td.k { color: var(--key); font-weight: 600; }
+.kv-table td.v { color: var(--ink); word-break: break-word; }
+
+/* ---- footer ---- */
+footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 22px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--ink-faint); flex-wrap: wrap;
+}
+footer .stats { display: flex; gap: 16px; font-family: var(--mono); }
+.toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; color: var(--ink-dim); }
+.toggle input { accent-color: var(--accent); }
+
+@media (max-width: 720px) {
+  main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  header { padding: 12px 16px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <span class="lens"></span>
+    <span>LogLens <small>smart log &amp; JSON formatter</small></span>
+  </div>
+  <div class="samples" id="samples">
+    <button class="chip" data-sample="buried">buried JSON</button>
+    <button class="chip" data-sample="escaped">escaped</button>
+    <button class="chip" data-sample="kv">key=value</button>
+    <button class="chip" data-sample="base64">base64</button>
+    <button class="chip" data-sample="clear">clear</button>
+  </div>
+</header>
+
+<main>
+  <section class="pane">
+    <div class="pane-head">
+      <span class="pane-title">Paste your log</span>
+      <div class="pane-actions">
+        <span class="badge text" id="detect" style="display:none"></span>
+      </div>
+    </div>
+    <textarea id="input" spellcheck="false" autofocus placeholder="Paste a log line, minified JSON, escaped JSON, key=value string, or a base64 blob…
+
+LogLens figures out what it is and cleans it up on the right."></textarea>
+  </section>
+
+  <section class="pane">
+    <div class="pane-head">
+      <span class="pane-title">Formatted output</span>
+      <div class="pane-actions">
+        <button class="btn copy" id="copyBtn" title="Copy output">
+          <svg class="check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>
+          <span id="copyLabel">Copy</span>
+        </button>
+      </div>
+    </div>
+    <div class="output" id="output"><span class="placeholder">Formatted result appears here.</span></div>
+  </section>
+</main>
+
+<footer>
+  <label class="toggle"><input type="checkbox" id="wrapToggle"> wrap long lines</label>
+  <div class="stats">
+    <span id="statIn">in: 0</span>
+    <span id="statOut">out: 0</span>
+    <span id="statLines">lines: 0</span>
+  </div>
+</footer>
+
+<script>
+'use strict';
+
+/* ============================================================
+   CORE: try a series of parsers in order; first success wins.
+   ============================================================ */
+function parseLogInput(rawInput) {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return { type: 'empty' };
+
+  // 1. JSON buried in a log line and/or wrapped with escaped quotes.
+  //    We collect candidate {...}/[...] spans (a brace-balanced scan that
+  //    ignores brackets like "[INFO]", plus a first-to-last slice fallback for
+  //    escaped input), then try a few unescape strategies on each.
+  for (const candidate of collectJsonCandidates(trimmed)) {
+    const wasBuried = candidate.length < trimmed.length;
+    const sawEscapes = /\\"/.test(candidate);
+    const attempts = [
+      candidate,                       // already clean JSON
+      candidate.replace(/\\"/g, '"'),  // just the quotes were escaped
+      unescapeAll(candidate),          // fully escaped ( \" \\ \n \t … )
+    ];
+    for (const attempt of attempts) {
+      const parsed = tryJson(attempt);
+      if (parsed.ok && parsed.value !== null && typeof parsed.value === 'object') {
+        const type = sawEscapes ? 'escaped' : 'json';
+        return { type, data: parsed.value, note: buildNote(wasBuried, sawEscapes) };
+      }
+    }
+  }
+
+  // 2. Plain JSON (redundant with #1 for most inputs, kept as a safety net).
+  const direct = tryJson(trimmed);
+  if (direct.ok) return { type: 'json', data: direct.value };
+
+  // 3. Base64 blob → decode, and recursively re-parse the decoded text
+  //    (a base64'd JSON payload comes out as pretty JSON).
+  if (looksBase64(trimmed)) {
+    const decoded = tryBase64(trimmed);
+    if (decoded.ok && isMostlyPrintable(decoded.value)) {
+      const inner = parseLogInput(decoded.value);
+      if (inner.type === 'json' || inner.type === 'escaped' || inner.type === 'keyvalue') {
+        return { ...inner, note: 'Base64 → ' + (inner.type === 'keyvalue' ? 'key/value' : 'JSON') };
+      }
+      return { type: 'base64', data: decoded.value };
+    }
+  }
+
+  // 4. Key=value pairs (e.g. request_id=abc status=500 path=/api latency=120ms).
+  const kv = extractKeyValues(trimmed);
+  if (kv.length >= 2 || (kv.length === 1 && !trimmed.includes(' '))) {
+    return { type: 'keyvalue', data: kv };
+  }
+
+  // 5. Fallback: hand back the cleaned-up text.
+  return { type: 'text', data: trimmed };
+}
+
+/* ---- helpers ---- */
+function tryJson(s) {
+  try { return { ok: true, value: JSON.parse(s) }; }
+  catch (e) { return { ok: false }; }
+}
+// Scan for brace-balanced {...} / [...] spans, honoring quoted strings so a
+// stray "[INFO]" or a brace inside a string value doesn't derail extraction.
+function extractBalanced(s) {
+  const out = [];
+  const pair = { '{': '}', '[': ']' };
+  for (let i = 0; i < s.length; i++) {
+    const open = s[i];
+    if (open !== '{' && open !== '[') continue;
+    const close = pair[open];
+    let depth = 0, inStr = false, escp = false;
+    for (let j = i; j < s.length; j++) {
+      const c = s[j];
+      if (inStr) {
+        if (escp) escp = false;
+        else if (c === '\\') escp = true;
+        else if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') inStr = true;
+      else if (c === open) depth++;
+      else if (c === close) { depth--; if (depth === 0) { out.push(s.slice(i, j + 1)); i = j; break; } }
+    }
+  }
+  return out;
+}
+// Ordered, de-duped list of things worth trying to parse as JSON.
+function collectJsonCandidates(s) {
+  const c = extractBalanced(s).sort((a, b) => b.length - a.length);
+  const fo = s.indexOf('{'), lo = s.lastIndexOf('}');
+  if (fo !== -1 && lo > fo) c.push(s.slice(fo, lo + 1));   // fallback: covers escaped quotes
+  const fa = s.indexOf('['), la = s.lastIndexOf(']');
+  if (fa !== -1 && la > fa) c.push(s.slice(fa, la + 1));
+  return [...new Set(c)];
+}
+function unescapeAll(s) {
+  return s
+    .replace(/\\"/g, '"')
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t')
+    .replace(/\\r/g, '\r')
+    .replace(/\\\//g, '/')
+    .replace(/\\\\/g, '\\');
+}
+function looksBase64(s) {
+  return /^[A-Za-z0-9+/\r\n]+={0,2}$/.test(s) && s.replace(/\s/g, '').length >= 16;
+}
+function tryBase64(s) {
+  try {
+    const clean = s.replace(/\s/g, '');
+    const bin = atob(clean);
+    // decode as UTF-8 so multibyte characters survive
+    const utf8 = decodeURIComponent(Array.prototype.map.call(bin,
+      c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join(''));
+    return { ok: true, value: utf8 };
+  } catch (e) { return { ok: false }; }
+}
+function isMostlyPrintable(s) {
+  if (!s) return false;
+  let printable = 0;
+  for (const ch of s) {
+    const c = ch.charCodeAt(0);
+    if (c === 9 || c === 10 || c === 13 || (c >= 32 && c !== 127)) printable++;
+  }
+  return printable / s.length > 0.85;
+}
+function extractKeyValues(s) {
+  // key=value  where value is quoted ("a b") or a run of non-space chars.
+  const re = /([A-Za-z_][\w.\-]*)\s*=\s*("[^"]*"|'[^']*'|[^\s]+)/g;
+  const out = [];
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    let val = m[2];
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    out.push({ key: m[1], value: val });
+  }
+  return out;
+}
+function buildNote(wasBuried, sawEscapes) {
+  const parts = [];
+  if (wasBuried) parts.push('stripped log prefix');
+  if (sawEscapes) parts.push('unescaped quotes');
+  return parts.join(' · ');
+}
+
+/* ============================================================
+   RENDER: turn a parse result into highlighted HTML + copy text
+   ============================================================ */
+function esc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// Minimal, dependency-free JSON syntax highlighter.
+function highlightJson(value) {
+  const json = JSON.stringify(value, null, 2);
+  const re = /("(\\.|[^"\\])*"\s*:)|("(\\.|[^"\\])*")|(\b-?\d+\.?\d*(?:[eE][+-]?\d+)?\b)|\b(true|false)\b|\bnull\b|([{}\[\],])/g;
+  return json.replace(re, (match) => {
+    if (/:$/.test(match)) {
+      const key = match.replace(/:\s*$/, '');
+      return '<span class="tok-key">' + esc(key) + '</span><span class="tok-punct">:</span>';
+    }
+    if (/^"/.test(match)) return '<span class="tok-str">' + esc(match) + '</span>';
+    if (/^(true|false)$/.test(match)) return '<span class="tok-bool">' + match + '</span>';
+    if (/^null$/.test(match)) return '<span class="tok-null">null</span>';
+    if (/^[{}\[\],]$/.test(match)) return '<span class="tok-punct">' + match + '</span>';
+    return '<span class="tok-num">' + match + '</span>';
+  });
+}
+
+function renderKeyValue(pairs) {
+  const rows = pairs.map(p =>
+    '<tr><td class="k">' + esc(p.key) + '</td><td class="v">' + esc(p.value) + '</td></tr>'
+  ).join('');
+  const html = '<table class="kv-table"><tbody>' + rows + '</tbody></table>';
+  // copy as a tidy markdown table
+  const md = '| Key | Value |\n|-----|-------|\n' +
+    pairs.map(p => '| ' + p.key + ' | ' + p.value + ' |').join('\n');
+  return { html, copyText: md };
+}
+
+const DETECT_LABEL = {
+  json: 'JSON', escaped: 'Escaped JSON', base64: 'Base64', keyvalue: 'Key / Value', text: 'Plain text',
+};
+
+function render(result) {
+  const outEl = document.getElementById('output');
+  const detectEl = document.getElementById('detect');
+
+  if (result.type === 'empty') {
+    outEl.innerHTML = '<span class="placeholder">Formatted result appears here.</span>';
+    detectEl.style.display = 'none';
+    currentCopyText = '';
+    updateStats('');
+    return;
+  }
+
+  // detection badge
+  const kind = result.type;
+  const label = DETECT_LABEL[kind] || 'Result';
+  detectEl.className = 'badge ' + kind;
+  detectEl.innerHTML = '<span class="dot ' + kind + '"></span>' + label +
+    (result.note ? ' · ' + esc(result.note) : '');
+  detectEl.style.display = 'inline-flex';
+
+  if (kind === 'json' || kind === 'escaped') {
+    outEl.innerHTML = highlightJson(result.data);
+    currentCopyText = JSON.stringify(result.data, null, 2);
+  } else if (kind === 'keyvalue') {
+    const r = renderKeyValue(result.data);
+    outEl.innerHTML = r.html;
+    currentCopyText = r.copyText;
+  } else { // base64 / text
+    outEl.innerHTML = esc(result.data);
+    currentCopyText = result.data;
+  }
+  updateStats(currentCopyText);
+}
+
+/* ============================================================
+   WIRING
+   ============================================================ */
+let currentCopyText = '';
+const input = document.getElementById('input');
+const output = document.getElementById('output');
+
+function run() {
+  try {
+    render(parseLogInput(input.value));
+  } catch (e) {
+    const detectEl = document.getElementById('detect');
+    detectEl.className = 'badge error';
+    detectEl.innerHTML = '<span class="dot error"></span>Parse error';
+    detectEl.style.display = 'inline-flex';
+    output.innerHTML = '<span class="placeholder">Couldn’t format that: ' + esc(e.message) + '</span>';
+    currentCopyText = '';
+  }
+}
+
+input.addEventListener('input', run);
+
+// stats
+function updateStats(outText) {
+  document.getElementById('statIn').textContent = 'in: ' + input.value.length;
+  document.getElementById('statOut').textContent = 'out: ' + outText.length;
+  document.getElementById('statLines').textContent = 'lines: ' + (outText ? outText.split('\n').length : 0);
+}
+
+// copy with checkmark animation
+const copyBtn = document.getElementById('copyBtn');
+const copyLabel = document.getElementById('copyLabel');
+copyBtn.addEventListener('click', async () => {
+  if (!currentCopyText) return;
+  try {
+    await navigator.clipboard.writeText(currentCopyText);
+  } catch (e) {
+    // fallback for non-secure contexts
+    const t = document.createElement('textarea');
+    t.value = currentCopyText; document.body.appendChild(t); t.select();
+    document.execCommand('copy'); t.remove();
+  }
+  copyBtn.classList.remove('done'); void copyBtn.offsetWidth; // restart animation
+  copyBtn.classList.add('done');
+  copyLabel.textContent = 'Copied';
+  clearTimeout(copyBtn._t);
+  copyBtn._t = setTimeout(() => { copyBtn.classList.remove('done'); copyLabel.textContent = 'Copy'; }, 1600);
+});
+
+// wrap toggle
+document.getElementById('wrapToggle').addEventListener('change', (e) => {
+  output.classList.toggle('wrap', e.target.checked);
+});
+
+// sample data
+const SAMPLES = {
+  buried: '2023-10-27T10:00:00Z [INFO] User updated: {"userId":123,"data":{"email":"test@test.com","role":"admin","active":true,"tags":["ops","admin"]}}',
+  escaped: '{\\"level\\":\\"error\\",\\"message\\":\\"Connection timed out\\",\\"retries\\":3,\\"upstream\\":null}',
+  kv: 'request_id=abc-123 status=500 path=/api/users latency=120ms method=POST msg="internal error"',
+  base64: btoa('{"pod":"api-7f9c","namespace":"prod","restarts":4,"ready":false}'),
+};
+document.getElementById('samples').addEventListener('click', (e) => {
+  const key = e.target.getAttribute('data-sample');
+  if (!key) return;
+  if (key === 'clear') { input.value = ''; }
+  else { input.value = SAMPLES[key] || ''; }
+  input.focus();
+  run();
+});
+
+run();
+</script>
+</body>
+</html>
